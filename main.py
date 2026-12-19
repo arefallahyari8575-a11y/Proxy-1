@@ -1,6 +1,7 @@
 import os, re, json, time, base64, socket, random, threading, html
 import urllib.request, urllib.parse, urllib.error
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # ---------------- تنظیمات (از Variables سرویس خوانده می‌شود) ----------------
 TOKEN = os.environ["BOT_TOKEN"]
@@ -76,6 +77,24 @@ QUOTES = [
     "صبر ترجمه‌ی زیبای امید است.",
     "هر روز فرصتی تازه است برای وصل شدن دوباره.",
 ]
+
+# ---------------- سرور سلامت برای Web Service در Render ----------------
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"OK")
+
+    def log_message(self, format, *args):
+        pass
+
+
+def start_health_server():
+    port = int(os.environ.get("PORT", 10000))
+    server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print("health server listening on 0.0.0.0:%d" % port)
+
 
 # ---------------- ذخیره‌ی وضعیت (پست‌های ارسال‌شده و ...) ----------------
 STATE_FILE = os.path.join(DATA_DIR, "state.json")
@@ -454,6 +473,7 @@ BOT_USER = ""
 
 def main():
     global BOT_USER
+    start_health_server()
     me = tg("getMe")
     if not me.get("ok"):
         raise SystemExit("توکن اشتباه است یا اتصال به تلگرام برقرار نیست: %s" % me)
