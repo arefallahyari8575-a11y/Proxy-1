@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import re
 from urllib.parse import parse_qs, urlparse
 
@@ -17,12 +18,18 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # --- مقادیر پیکربندی ---
-BOT_TOKEN = "YOUR_BOT_TOKEN"  # توکن ربات از BotFather
-CHANNEL_ID = "@YOUR_CHANNEL"  # آیدی کانال برای عضویت اجباری
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+if not BOT_TOKEN:
+    raise RuntimeError("متغیر محیطی BOT_TOKEN تنظیم نشده است!")
+
+CHANNEL_ID = "@proxyDailyIR"
 
 # لیست منابع عمومی (لینک‌های RAW، فایل‌های متنی یا سابسکریپشن‌ها)
 SOURCE_URLS = [
-    # لینک‌های خود را اینجا اضافه کنید
+    "https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/config.txt",
+    "https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub1.txt",
+    "https://github.com/Au1rxx/free-vpn-subscriptions/raw/main/output/v2ray-base64.txt",
+    "https://raw.githubusercontent.com/rtwo2/FastNodes/outputs/sub/top.txt",
 ]
 
 # مخزن موارد سالم و بدون تکرار
@@ -45,7 +52,10 @@ def decode_if_base64(text: str) -> str:
     try:
         padded = cleaned + "=" * (-len(cleaned) % 4)
         decoded = base64.b64decode(padded, validate=True).decode("utf-8", errors="ignore")
-        if any(proto in decoded.lower() for proto in ("vmess://", "vless://", "trojan://", "ss://", "t.me/proxy")):
+        if any(
+            proto in decoded.lower()
+            for proto in ("vmess://", "vless://", "trojan://", "ss://", "t.me/proxy")
+        ):
             return f"{text}\n{decoded}"
     except Exception:
         pass
@@ -83,7 +93,9 @@ async def is_item_healthy(session: aiohttp.ClientSession, item: str) -> bool:
     lower = item.lower()
     if lower.startswith(("http://", "https://")) and "t.me/proxy" not in lower:
         try:
-            async with session.head(item, timeout=aiohttp.ClientTimeout(total=5), allow_redirects=True) as resp:
+            async with session.head(
+                item, timeout=aiohttp.ClientTimeout(total=5), allow_redirects=True
+            ) as resp:
                 return 200 <= resp.status < 500
         except Exception:
             return False
@@ -157,7 +169,7 @@ async def scraper_worker() -> None:
                     len(healthy_new),
                     len(healthy_pool),
                 )
-                await asyncio.sleep(600)  # هر ۱۰ دقیقه
+                await asyncio.sleep(600)
             except Exception as exc:
                 logger.error("خطا در اسکریپر: %s", exc)
                 await asyncio.sleep(60)
