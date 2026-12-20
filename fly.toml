@@ -1,4 +1,0 @@
-app = "proxy-1-yy5kkq"
-[env]
-  PORT = "8080"
-  
