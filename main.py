@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import threading
 import requests
@@ -27,8 +28,21 @@ RSS_FEEDS = [
     {"name": "Al Jazeera Sport", "url": "https://www.aljazeera.net/aljazeerarss/RssFeed/Sport/rss.xml", "lang": "ar"},
 ]
 
-# نگهداری لینک خبرهای ارسال‌شده برای جلوگیری از تکرار
+# نگهداری لینک خبرهای ارسال‌شده برای جلوگیری از تکرار دقیق
 sent_links = set()
+
+# نگهداری مجموعه کلمات کلیدی تیترهای اخیراً ارسال‌شده برای تشخیص خبرهای هم‌موضوع
+recent_title_tokens = []
+MAX_RECENT_TITLES = 120
+SIMILARITY_THRESHOLD = 0.55
+
+# کلمات رایج و کم‌اهمیت برای حذف هنگام مقایسه شباهت تیترها
+STOP_WORDS = {
+    "در", "به", "از", "با", "که", "را", "و", "یا", "برای", "تا", "بر", "روی",
+    "این", "آن", "یک", "هم", "شد", "شود", "شده", "است", "بود", "دارد", "داشت",
+    "خبر", "اخبار", "فوتبال", "رسمی", "جدید", "تازه", "درباره", "پس", "قبل",
+    "میان", "بین", "گفت", "کرد", "کند", "مورد", "طور", "سوی", "طرف"
+}
 
 # بازه زمانی بررسی خبرها (هر ۳۰ دقیقه = ۱۸۰۰ ثانیه)
 CHECK_INTERVAL = 1800
@@ -104,6 +118,40 @@ def force_translate_to_fa(text: str, source_lang: str, max_attempts: int = 4):
         time.sleep(2 * attempt)
 
     return None
+
+
+# ==========================================
+# تشخیص خبرهای هم‌موضوع از چند منبع مختلف
+# ==========================================
+def extract_keywords(title_fa: str) -> set:
+    normalized = (title_fa or "").replace("ي", "ی").replace("ك", "ک")
+    words = re.findall(r"[\u0600-\u06FFa-zA-Z0-9]+", normalized.lower())
+    return {w for w in words if len(w) > 1 and w not in STOP_WORDS}
+
+
+def is_similar_to_recent_news(title_fa: str, threshold: float = SIMILARITY_THRESHOLD) -> bool:
+    new_tokens = extract_keywords(title_fa)
+    if len(new_tokens) < 2:
+        return False
+
+    for prev_tokens in recent_title_tokens:
+        if len(prev_tokens) < 2:
+            continue
+        overlap = len(new_tokens & prev_tokens)
+        min_len = min(len(new_tokens), len(prev_tokens))
+        similarity = overlap / min_len if min_len else 0.0
+        if similarity >= threshold:
+            return True
+
+    return False
+
+
+def remember_title_keywords(title_fa: str):
+    tokens = extract_keywords(title_fa)
+    if tokens:
+        recent_title_tokens.append(tokens)
+        if len(recent_title_tokens) > MAX_RECENT_TITLES:
+            recent_title_tokens.pop(0)
 
 
 # ==========================================
@@ -186,6 +234,12 @@ def fetch_and_post_news():
                     print(f"Skipped (translation failed for title): {raw_title}")
                     continue
 
+                # رد کردن خبر اگر موضوع آن با خبرهای اخیر مشابه باشد
+                if is_similar_to_recent_news(title_fa):
+                    print(f"Skipped (similar topic already posted): {title_fa}")
+                    sent_links.add(link)
+                    continue
+
                 desc_fa = ""
                 if raw_desc:
                     translated_desc = force_translate_to_fa(raw_desc, feed["lang"])
@@ -210,6 +264,7 @@ def fetch_and_post_news():
                 send_poll_for_news(title_fa)
 
                 sent_links.add(link)
+                remember_title_keywords(title_fa)
                 new_posts_count += 1
                 time.sleep(3)
 
