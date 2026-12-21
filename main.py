@@ -1,121 +1,262 @@
-import re
-import threading
+import os
 import time
-import feedparser
-import telebot
-from deep_translator import GoogleTranslator
+import threading
+import requests
+from bs4 import BeautifulSoup
+from googletrans import Translator
+from telebot import TeleBot
 from flask import Flask
 
-# --- تنظیمات خودتان را اینجا وارد کنید ---
-BOT_TOKEN = "توکن_ربات_شما"
-CHANNEL_ID = "@کانال_شما"  # یا آیدی عددی کانال مثل -1001234567890
-CHECK_INTERVAL = 300  # فاصله زمانی بررسی فیدها به ثانیه (300 ثانیه = 5 دقیقه)
+# ==========================================
+# تنظیمات اصلی و بررسی متغیرهای محیطی
+# ==========================================
+TOKEN = os.environ.get("BOT_TOKEN")
+CHANNEL_ID = "@shoot_and_goal"
 
-# منابع خبری ورزشی فارسی و انگلیسی (RSS)
+if not TOKEN or ":" not in TOKEN:
+    raise ValueError("BOT_TOKEN is missing or invalid in environment variables.")
+
+bot = TeleBot(TOKEN)
+
+# لیست منابع خبری فوتبال (RSS / XML) - انگلیسی، عربی و فارسی
 RSS_FEEDS = [
-    # منابع فارسی
-    "https://www.varzesh3.com/rss/all",
-    "https://www.isna.ir/rss/tp/3",
-    "https://www.mehrnews.com/rss/tp/13",
-    # منابع انگلیسی معروف ورزشی و فوتبالی
-    "https://feeds.bbci.co.uk/sport/football/rss.xml",
-    "https://www.skysports.com/rss/12040",
-    "https://www.espn.com/espn/rss/news",
+    {"name": "BBC Sport Football", "url": "https://feeds.bbci.co.uk/sport/football/rss.xml", "lang": "en"},
+    {"name": "Sky Sports Football", "url": "https://www.skysports.com/rss/11095", "lang": "en"},
+    {"name": "The Guardian Football", "url": "https://www.theguardian.com/football/rss", "lang": "en"},
+    {"name": "Kooora", "url": "https://www.kooora.com/?rss=true", "lang": "ar"},
+    {"name": "Al Jazeera Sport", "url": "https://www.aljazeera.net/aljazeerarss/RssFeed/Sport/rss.xml", "lang": "ar"},
+    {"name": "Varzesh3", "url": "https://www.varzesh3.com/rss/all", "lang": "fa"},
 ]
-
-bot = telebot.TeleBot(BOT_TOKEN)
-translator = GoogleTranslator(source="auto", target="fa")
-app = Flask(__name__)
 
 # نگهداری لینک خبرهای ارسال‌شده برای جلوگیری از تکرار
 sent_links = set()
 
-
-def clean_html(text: str) -> str:
-    if not text:
-        return ""
-    clean = re.sub(r"<[^>]+>", "", text)
-    return re.sub(r"\s+", " ", clean).strip()
+# بازه زمانی بررسی خبرها (هر ۳۰ دقیقه = ۱۸۰۰ ثانیه)
+CHECK_INTERVAL = 1800
 
 
-def translate_to_fa(text: str) -> str:
-    text = clean_html(text)
-    if not text:
-        return ""
-    try:
-        chunks = [text[i : i + 4000] for i in range(0, len(text), 4000)]
-        translated_chunks = [translator.translate(chunk) for chunk in chunks]
-        return " ".join(part for part in translated_chunks if part)
-    except Exception as e:
-        print(f"خطا در ترجمه: {e}")
-        return text
-
-
-def send_news_item(title: str, summary: str, link: str) -> None:
-    title_fa = translate_to_fa(title)
-    summary_fa = translate_to_fa(summary)
-
-    if len(summary_fa) > 600:
-        summary_fa = summary_fa[:600].rsplit(" ", 1)[0] + "..."
-
-    message = f"📰 <b>{title_fa}</b>\n\n"
-    if summary_fa:
-        message += f"{summary_fa}\n\n"
-    if link:
-        message += f'🔗 <a href="{link}">مشاهده منبع خبر</a>\n'
-    message += "\n💬 نظرتان چیست؟ در کامنت‌ها بنویسید!"
-
-    bot.send_message(
-        CHANNEL_ID,
-        message,
-        parse_mode="HTML",
-        disable_web_page_preview=False,
-    )
-
-
-def fetch_and_post_news() -> None:
-    first_run = True
-
-    while True:
-        for feed_url in RSS_FEEDS:
-            try:
-                feed = feedparser.parse(feed_url)
-                for entry in reversed(feed.entries):
-                    link = entry.get("link", "").strip()
-                    if not link or link in sent_links:
-                        continue
-
-                    sent_links.add(link)
-                    if first_run:
-                        continue
-
-                    title = entry.get("title", "")
-                    summary = entry.get("summary", "") or entry.get("description", "")
-                    send_news_item(title, summary, link)
-                    time.sleep(2)
-            except Exception as e:
-                print(f"خطا در خواندن فید {feed_url}: {e}")
-
-        first_run = False
-        time.sleep(CHECK_INTERVAL)
+# ==========================================
+# سرور سبک برای فعال نگه داشتن در Railway
+# ==========================================
+app = Flask(__name__)
 
 
 @app.route("/")
 def home():
-    return "Bot is running!"
+    return "Football News Bot is alive and running!"
 
 
-def run_flask() -> None:
-    app.run(host="0.0.0.0", port=8080)
+def run_web_server():
+    port = int(os.environ.get("PORT", 8080))
+    app.run(host="0.0.0.0", port=port)
 
 
-if __name__ == "__main__":
-    flask_thread = threading.Thread(target=run_flask, daemon=True)
-    flask_thread.start()
+# ==========================================
+# ترجمه اجباری و چندمرحله‌ای رایگان به فارسی
+# ==========================================
+def _translate_via_googletrans(text: str, source_lang: str) -> str:
+    translator = Translator()
+    if source_lang in ("en", "ar"):
+        res = translator.translate(text, src=source_lang, dest="fa")
+    else:
+        res = translator.translate(text, dest="fa")
+    return res.text.strip() if res and res.text else ""
 
-    news_thread = threading.Thread(target=fetch_and_post_news, daemon=True)
-    news_thread.start()
 
-    print("ربات و سرور در حال اجرا هستند...")
+def _translate_via_mymemory(text: str, source_lang: str) -> str:
+    lang_pair = f"{source_lang}|fa" if source_lang in ("en", "ar") else "auto|fa"
+    resp = requests.get(
+        "https://api.mymemory.translated.net/get",
+        params={"q": text, "langpair": lang_pair},
+        timeout=15,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    translated = data.get("responseData", {}).get("translatedText", "")
+    if translated and "MYMEMORY WARNING" not in translated.upper():
+        return translated.strip()
+    return ""
+
+
+def _has_persian_chars(text: str) -> bool:
+    return any("\u0600" <= ch <= "\u06FF" for ch in text)
+
+
+def force_translate_to_fa(text: str, source_lang: str, max_attempts: int = 4):
+    clean_text = (text or "").strip()
+    if not clean_text:
+        return ""
+
+    if source_lang == "fa" and _has_persian_chars(clean_text):
+        return clean_text
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            translated = _translate_via_googletrans(clean_text, source_lang)
+            if translated and translated.lower() != clean_text.lower() and _has_persian_chars(translated):
+                return translated
+        except Exception as e:
+            print(f"[googletrans attempt {attempt}] error: {e}")
+
+        try:
+            translated_alt = _translate_via_mymemory(clean_text, source_lang)
+            if translated_alt and translated_alt.lower() != clean_text.lower() and _has_persian_chars(translated_alt):
+                return translated_alt
+        except Exception as e:
+            print(f"[mymemory attempt {attempt}] error: {e}")
+
+        time.sleep(2 * attempt)
+
+    return None
+
+
+# ==========================================
+# قالب‌بندی خبر و ارسال نظرسنجی
+# ==========================================
+def format_news_post(title_fa: str, summary_fa: str, source_name: str, link: str) -> str:
+    clean_title = title_fa.strip()
+    clean_summary = (summary_fa or "").strip()
+
+    post = (
+        f"⚽️ **{clean_title}**\n"
+        f"────────────────────\n"
+    )
+    if clean_summary and clean_summary != clean_title:
+        post += f"📝 {clean_summary}\n\n"
+
+    post += (
+        f"🗞 منبع: {source_name}\n"
+        f"🔗 [مشاهده خبر کامل]({link})\n\n"
+        f"🆔 @shoot_and_goal\n"
+        f"#فوتبال #اخبار_فوتبال #نقل_و_انتقالات"
+    )
+    return post
+
+
+def send_poll_for_news(title_fa: str):
+    short_title = title_fa[:120] if len(title_fa) > 120 else title_fa
+    question = f"نظر شما درباره این خبر چیست؟\n{short_title}"
+    options = [
+        "🔥 عالی و هیجان‌انگیز",
+        "🤔 جای بحث داره",
+        "👎 موافق نیستم",
+    ]
+    try:
+        bot.send_poll(
+            chat_id=CHANNEL_ID,
+            question=question[:300],
+            options=options,
+            is_anonymous=True,
+        )
+    except Exception as e:
+        print(f"Poll send error: {e}")
+
+
+def fetch_and_post_news():
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; FootballNewsBot/1.0)"
+    }
+    new_posts_count = 0
+
+    for feed in RSS_FEEDS:
+        try:
+            response = requests.get(feed["url"], headers=headers, timeout=15)
+            response.raise_for_status()
+
+            soup = BeautifulSoup(response.content, "xml")
+            items = soup.find_all("item")[:3]
+
+            for item in items:
+                title_el = item.find("title")
+                link_el = item.find("link")
+                desc_el = item.find("description")
+
+                if not title_el or not link_el:
+                    continue
+
+                raw_title = title_el.get_text(strip=True)
+                link = link_el.get_text(strip=True)
+
+                if not link or link in sent_links:
+                    continue
+
+                raw_desc = ""
+                if desc_el:
+                    raw_desc = BeautifulSoup(desc_el.get_text(), "html.parser").get_text(" ", strip=True)
+                    raw_desc = raw_desc[:260]
+
+                title_fa = force_translate_to_fa(raw_title, feed["lang"])
+                if not title_fa:
+                    print(f"Skipped (translation failed for title): {raw_title}")
+                    continue
+
+                desc_fa = ""
+                if raw_desc:
+                    translated_desc = force_translate_to_fa(raw_desc, feed["lang"])
+                    if not translated_desc:
+                        print(f"Skipped (translation failed for description): {link}")
+                        continue
+                    desc_fa = translated_desc
+
+                message_text = format_news_post(
+                    title_fa=title_fa,
+                    summary_fa=desc_fa,
+                    source_name=feed["name"],
+                    link=link,
+                )
+
+                bot.send_message(
+                    chat_id=CHANNEL_ID,
+                    text=message_text,
+                    parse_mode="Markdown",
+                    disable_web_page_preview=False,
+                )
+
+                send_poll_for_news(title_fa)
+
+                sent_links.add(link)
+                new_posts_count += 1
+                time.sleep(3)
+
+        except Exception as e:
+            print(f"Error fetching feed {feed['name']}: {e}")
+
+    print(f"Cycle finished. New posts sent: {new_posts_count}")
+
+
+def scheduler_loop():
     while True:
-        time.sleep(60)
+        print("Checking football news feeds...")
+        fetch_and_post_news()
+        time.sleep(CHECK_INTERVAL)
+
+
+# ==========================================
+# دستورات ربات تلگرام
+# ==========================================
+@bot.message_handler(commands=["start"])
+def handle_start(message):
+    bot.reply_to(
+        message,
+        "سلام! ربات خبری فوتبال @shoot_and_goal فعاله و هر ۳۰ دقیقه خبرهای جدید رو ترجمه و منتشر می‌کنه."
+    )
+
+
+@bot.message_handler(commands=["checknow"])
+def handle_check_now(message):
+    bot.reply_to(message, "در حال بررسی و ترجمه خبرهای جدید...")
+    threading.Thread(target=fetch_and_post_news, daemon=True).start()
+
+
+# ==========================================
+# نقطه شروع برنامه
+# ==========================================
+if __name__ == "__main__":
+    print("Starting Flask keep-alive server...")
+    threading.Thread(target=run_web_server, daemon=True).start()
+
+    print("Starting news scheduler thread...")
+    threading.Thread(target=scheduler_loop, daemon=True).start()
+
+    print("Bot polling started...")
+    bot.infinity_polling(skip_pending=True)
