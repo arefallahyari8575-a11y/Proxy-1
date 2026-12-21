@@ -3,7 +3,7 @@ import time
 import threading
 import requests
 from bs4 import BeautifulSoup
-from googletrans import Translator
+from deep_translator import GoogleTranslator
 from telebot import TeleBot
 from flask import Flask
 
@@ -54,13 +54,10 @@ def run_web_server():
 # ==========================================
 # ترجمه اجباری و چندمرحله‌ای رایگان به فارسی
 # ==========================================
-def _translate_via_googletrans(text: str, source_lang: str) -> str:
-    translator = Translator()
-    if source_lang in ("en", "ar"):
-        res = translator.translate(text, src=source_lang, dest="fa")
-    else:
-        res = translator.translate(text, dest="fa")
-    return res.text.strip() if res and res.text else ""
+def _translate_via_google(text: str, source_lang: str) -> str:
+    src_lang = source_lang if source_lang in ("en", "ar") else "auto"
+    translated = GoogleTranslator(source=src_lang, target="fa").translate(text)
+    return translated.strip() if translated else ""
 
 
 def _translate_via_mymemory(text: str, source_lang: str) -> str:
@@ -92,11 +89,11 @@ def force_translate_to_fa(text: str, source_lang: str, max_attempts: int = 4):
 
     for attempt in range(1, max_attempts + 1):
         try:
-            translated = _translate_via_googletrans(clean_text, source_lang)
+            translated = _translate_via_google(clean_text, source_lang)
             if translated and translated.lower() != clean_text.lower() and _has_persian_chars(translated):
                 return translated
         except Exception as e:
-            print(f"[googletrans attempt {attempt}] error: {e}")
+            print(f"[google attempt {attempt}] error: {e}")
 
         try:
             translated_alt = _translate_via_mymemory(clean_text, source_lang)
