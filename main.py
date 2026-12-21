@@ -1,5 +1,6 @@
 import os
 import re
+import html
 import time
 import threading
 import requests
@@ -70,7 +71,7 @@ def run_web_server():
 def _translate_via_google(text: str, source_lang: str) -> str:
     src_lang = source_lang if source_lang in ("en", "ar") else "auto"
     translated = GoogleTranslator(source=src_lang, target="fa").translate(text)
-    return translated.strip() if translated else ""
+    return html.unescape(translated).strip() if translated else ""
 
 
 def _translate_via_mymemory(text: str, source_lang: str) -> str:
@@ -84,7 +85,7 @@ def _translate_via_mymemory(text: str, source_lang: str) -> str:
     data = resp.json()
     translated = data.get("responseData", {}).get("translatedText", "")
     if translated and "MYMEMORY WARNING" not in translated.upper():
-        return translated.strip()
+        return html.unescape(translated).strip()
     return ""
 
 
@@ -92,8 +93,8 @@ def _has_persian_chars(text: str) -> bool:
     return any("\u0600" <= ch <= "\u06FF" for ch in text)
 
 
-def force_translate_to_fa(text: str, source_lang: str, max_attempts: int = 4):
-    clean_text = (text or "").strip()
+def force_translate_to_fa(text: str, source_lang: str, max_attempts: int = 3):
+    clean_text = html.unescape((text or "").strip())
     if not clean_text:
         return ""
 
@@ -101,6 +102,7 @@ def force_translate_to_fa(text: str, source_lang: str, max_attempts: int = 4):
         return clean_text
 
     for attempt in range(1, max_attempts + 1):
+        time.sleep(2.5)
         try:
             translated = _translate_via_google(clean_text, source_lang)
             if translated and translated.lower() != clean_text.lower() and _has_persian_chars(translated):
@@ -108,6 +110,7 @@ def force_translate_to_fa(text: str, source_lang: str, max_attempts: int = 4):
         except Exception as e:
             print(f"[google attempt {attempt}] error: {e}")
 
+        time.sleep(2.5)
         try:
             translated_alt = _translate_via_mymemory(clean_text, source_lang)
             if translated_alt and translated_alt.lower() != clean_text.lower() and _has_persian_chars(translated_alt):
@@ -115,7 +118,7 @@ def force_translate_to_fa(text: str, source_lang: str, max_attempts: int = 4):
         except Exception as e:
             print(f"[mymemory attempt {attempt}] error: {e}")
 
-        time.sleep(2 * attempt)
+        time.sleep(4 * attempt)
 
     return None
 
@@ -158,8 +161,8 @@ def remember_title_keywords(title_fa: str):
 # قالب‌بندی خبر و ارسال نظرسنجی
 # ==========================================
 def format_news_post(title_fa: str, summary_fa: str, source_name: str, link: str) -> str:
-    clean_title = title_fa.strip()
-    clean_summary = (summary_fa or "").strip()
+    clean_title = html.unescape(title_fa).strip()
+    clean_summary = html.unescape(summary_fa or "").strip()
 
     post = (
         f"⚽️ {clean_title}\n"
@@ -218,7 +221,7 @@ def fetch_and_post_news():
                 if not title_el or not link_el:
                     continue
 
-                raw_title = title_el.get_text(strip=True)
+                raw_title = html.unescape(title_el.get_text(strip=True))
                 link = link_el.get_text(strip=True)
 
                 if not link or link in sent_links:
@@ -226,15 +229,14 @@ def fetch_and_post_news():
 
                 raw_desc = ""
                 if desc_el:
-                    raw_desc = BeautifulSoup(desc_el.get_text(), "html.parser").get_text(" ", strip=True)
-                    raw_desc = raw_desc[:240]
+                    parsed_desc = BeautifulSoup(desc_el.get_text(), "html.parser").get_text(" ", strip=True)
+                    raw_desc = html.unescape(parsed_desc)[:220]
 
                 title_fa = force_translate_to_fa(raw_title, feed["lang"])
                 if not title_fa:
                     print(f"Skipped (translation failed for title): {raw_title}")
                     continue
 
-                # رد کردن خبر اگر موضوع آن با خبرهای اخیر مشابه باشد
                 if is_similar_to_recent_news(title_fa):
                     print(f"Skipped (similar topic already posted): {title_fa}")
                     sent_links.add(link)
@@ -266,7 +268,7 @@ def fetch_and_post_news():
                 sent_links.add(link)
                 remember_title_keywords(title_fa)
                 new_posts_count += 1
-                time.sleep(3)
+                time.sleep(5)
 
         except Exception as e:
             print(f"Error fetching feed {feed['name']}: {e}")
