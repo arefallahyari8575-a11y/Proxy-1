@@ -23,13 +23,17 @@ bot = TeleBot(TOKEN)
 # قفل برای جلوگیری از اجرای هم‌زمان چند چرخه ارسال خبر
 news_lock = threading.Lock()
 
-# لیست منابع خبری فوتبال (RSS / XML) - انگلیسی و عربی
+# لیست منابع خبری فوتبال (RSS / XML) - انگلیسی، عربی و فارسی
 RSS_FEEDS = [
     {"name": "BBC Sport Football", "url": "https://feeds.bbci.co.uk/sport/football/rss.xml", "lang": "en"},
     {"name": "Sky Sports Football", "url": "https://www.skysports.com/rss/11095", "lang": "en"},
     {"name": "The Guardian Football", "url": "https://www.theguardian.com/football/rss", "lang": "en"},
-    {"name": "Kooora", "url": "https://www.kooora.com/?rss=true", "lang": "ar"},
     {"name": "Al Jazeera Sport", "url": "https://www.aljazeera.net/aljazeerarss/RssFeed/Sport/rss.xml", "lang": "ar"},
+    {"name": "Footballi", "url": "https://footballi.net/rss", "lang": "fa"},
+    {"name": "FFIRI National Teams", "url": "https://the-ffiri.com/fa/rss/3", "lang": "fa"},
+    {"name": "Khabar Varzeshi Football", "url": "https://www.khabarvarzeshi.com/rss/tp/1", "lang": "fa"},
+    {"name": "Sobhe Footballi", "url": "https://sobhefootballi.ir/fa/rss", "lang": "fa"},
+    {"name": "Tarafdari Latest", "url": "https://www.tarafdari.com/rss/rss-latest", "lang": "fa"},
 ]
 
 # کلیدواژه‌های تاییدکننده خبر فوتبالی (انگلیسی، عربی و فارسی)
