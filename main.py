@@ -25,15 +25,15 @@ news_lock = threading.Lock()
 
 # لیست منابع خبری فوتبال (RSS / XML) - انگلیسی، عربی و فارسی
 RSS_FEEDS = [
-    {"name": "BBC Sport Football", "url": "https://feeds.bbci.co.uk/sport/football/rss.xml", "lang": "en"},
-    {"name": "Sky Sports Football", "url": "https://www.skysports.com/rss/11095", "lang": "en"},
-    {"name": "The Guardian Football", "url": "https://www.theguardian.com/football/rss", "lang": "en"},
-    {"name": "Al Jazeera Sport", "url": "https://www.aljazeera.net/aljazeerarss/RssFeed/Sport/rss.xml", "lang": "ar"},
     {"name": "Footballi", "url": "https://footballi.net/rss", "lang": "fa"},
     {"name": "FFIRI National Teams", "url": "https://the-ffiri.com/fa/rss/3", "lang": "fa"},
     {"name": "Khabar Varzeshi Football", "url": "https://www.khabarvarzeshi.com/rss/tp/1", "lang": "fa"},
     {"name": "Sobhe Footballi", "url": "https://sobhefootballi.ir/fa/rss", "lang": "fa"},
     {"name": "Tarafdari Latest", "url": "https://www.tarafdari.com/rss/rss-latest", "lang": "fa"},
+    {"name": "BBC Sport Football", "url": "https://feeds.bbci.co.uk/sport/football/rss.xml", "lang": "en"},
+    {"name": "Sky Sports Football", "url": "https://www.skysports.com/rss/11095", "lang": "en"},
+    {"name": "The Guardian Football", "url": "https://www.theguardian.com/football/rss", "lang": "en"},
+    {"name": "Al Jazeera Sport", "url": "https://www.aljazeera.net/aljazeerarss/RssFeed/Sport/rss.xml", "lang": "ar"},
 ]
 
 # کلیدواژه‌های تاییدکننده خبر فوتبالی (انگلیسی، عربی و فارسی)
@@ -132,7 +132,7 @@ def is_football_news(raw_title: str, raw_desc: str, title_fa: str = "", desc_fa:
 
 
 # ==========================================
-# ترجمه اجباری و چندمرحله‌ای رایگان به فارسی
+# ترجمه با مکث برای جلوگیری از Rate Limit
 # ==========================================
 def _translate_via_google(text: str, source_lang: str) -> str:
     src_lang = source_lang if source_lang in ("en", "ar") else "auto"
@@ -168,15 +168,18 @@ def force_translate_to_fa(text: str, source_lang: str, max_attempts: int = 3):
         return clean_text
 
     for attempt in range(1, max_attempts + 1):
-        time.sleep(2.5)
+        time.sleep(6)
         try:
             translated = _translate_via_google(clean_text, source_lang)
             if translated and translated.lower() != clean_text.lower() and _has_persian_chars(translated):
                 return translated
         except Exception as e:
-            print(f"[google attempt {attempt}] error: {e}")
+            err_msg = str(e)
+            print(f"[google attempt {attempt}] error: {err_msg}")
+            if "too many requests" in err_msg.lower():
+                time.sleep(15)
 
-        time.sleep(2.5)
+        time.sleep(6)
         try:
             translated_alt = _translate_via_mymemory(clean_text, source_lang)
             if translated_alt and translated_alt.lower() != clean_text.lower() and _has_persian_chars(translated_alt):
@@ -184,7 +187,7 @@ def force_translate_to_fa(text: str, source_lang: str, max_attempts: int = 3):
         except Exception as e:
             print(f"[mymemory attempt {attempt}] error: {e}")
 
-        time.sleep(4 * attempt)
+        time.sleep(8 * attempt)
 
     return None
 
@@ -282,7 +285,7 @@ def fetch_and_post_news():
                 response.raise_for_status()
 
                 soup = BeautifulSoup(response.content, "xml")
-                items = soup.find_all("item")[:2]
+                items = soup.find_all("item")[:1]
 
                 for item in items:
                     title_el = item.find("title")
@@ -305,7 +308,6 @@ def fetch_and_post_news():
                         parsed_desc = BeautifulSoup(desc_el.get_text(), "html.parser").get_text(" ", strip=True)
                         raw_desc = html.unescape(parsed_desc)[:220]
 
-                    # بررسی اولیه روی متن اصلی برای حذف سریع خبرهای غیرفوتبالی
                     if _contains_any_keyword(f"{raw_title} {raw_desc}", NON_FOOTBALL_KEYWORDS):
                         print(f"Skipped (non-football topic): {raw_title}")
                         continue
@@ -349,7 +351,7 @@ def fetch_and_post_news():
                     send_poll_for_news(title_fa)
 
                     new_posts_count += 1
-                    time.sleep(5)
+                    time.sleep(8)
 
             except Exception as e:
                 print(f"Error fetching feed {feed['name']}: {e}")
