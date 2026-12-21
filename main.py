@@ -20,6 +20,9 @@ if not TOKEN or ":" not in TOKEN:
 
 bot = TeleBot(TOKEN)
 
+# قفل برای جلوگیری از اجرای هم‌زمان چند چرخه ارسال خبر
+news_lock = threading.Lock()
+
 # لیست منابع خبری فوتبال (RSS / XML) - انگلیسی و عربی
 RSS_FEEDS = [
     {"name": "BBC Sport Football", "url": "https://feeds.bbci.co.uk/sport/football/rss.xml", "lang": "en"},
@@ -28,6 +31,40 @@ RSS_FEEDS = [
     {"name": "Kooora", "url": "https://www.kooora.com/?rss=true", "lang": "ar"},
     {"name": "Al Jazeera Sport", "url": "https://www.aljazeera.net/aljazeerarss/RssFeed/Sport/rss.xml", "lang": "ar"},
 ]
+
+# کلیدواژه‌های تاییدکننده خبر فوتبالی (انگلیسی، عربی و فارسی)
+FOOTBALL_KEYWORDS = {
+    # انگلیسی
+    "football", "soccer", "goal", "goals", "premier league", "la liga", "serie a",
+    "bundesliga", "ligue 1", "champions league", "europa league", "conference league",
+    "fifa", "uefa", "world cup", "euro", "transfer", "transfers", "striker",
+    "midfielder", "defender", "goalkeeper", "keeper", "manager", "coach", "squad",
+    "lineup", "penalty", "offside", "var", "hat-trick", "hat trick", "derby",
+    "club", "fc", "afc", "united", "city", "arsenal", "chelsea", "liverpool",
+    "real madrid", "barcelona", "bayern", "juventus", "milan", "inter", "psg",
+    # عربی
+    "كرة القدم", "القدم", "هدف", "أهداف", "الدوري", "دوري أبطال", "كأس العالم",
+    "فيفا", "يويفا", "انتقالات", "مهاجم", "مدافع", "حارس", "مدرب", "تشكيلة",
+    "ركلة جزاء", "ديربي", "نادي", "برشلونة", "ريال مدريد", "ليفربول", "مانشستر",
+    "بايرن", "يوفنتوس", "باريس", "المنتخب",
+    # فارسی
+    "فوتبال", "گل", "لیگ برتر", "لالیگا", "سری آ", "بوندسلیگا", "لیگ قهرمانان",
+    "جام جهانی", "فیفا", "یوفا", "نقل و انتقالات", "مهاجم", "مدافع", "دروازه‌بان",
+    "سرمربی", "مربی", "ترکیب", "پنالتی", "آفساید", "وار", "هت‌تریک", "دربی",
+    "باشگاه", "تیم ملی", "رئال مادرید", "بارسلونا", "لیورپول", "منچستر",
+    "بایرن", "یوونتوس", "میلان", "اینتر", "پاریس", "آرسنال", "چلسی"
+}
+
+# کلیدواژه‌های رشته‌های غیرفوتبالی برای رد کردن سریع
+NON_FOOTBALL_KEYWORDS = {
+    "tennis", "atp", "wta", "basketball", "nba", "f1", "formula 1", "formula one",
+    "motogp", "cricket", "golf", "boxing", "ufc", "mma", "wrestling", "volleyball",
+    "handball", "swimming", "athletics", "olympics", "rugby", "nfl", "baseball",
+    "تنیس", "بسکتبال", "فرمول یک", "فرمول ۱", "موتوجی پی", "کریکت", "گلف",
+    "بوکس", "کشتی", "والیبال", "هندبال", "شنا", "دوومیدانی", "المپیک", "راگبی",
+    "التنس", "كرة السلة", "فورمولا", "الكريكيت", "الغولف", "الملاكمة", "المصارعة",
+    "كرة الطائرة", "كرة اليد", "السباحة", "ألعاب القوى", "الأولمبياد"
+}
 
 # نگهداری لینک خبرهای ارسال‌شده برای جلوگیری از تکرار دقیق
 sent_links = set()
@@ -63,6 +100,31 @@ def home():
 def run_web_server():
     port = int(os.environ.get("PORT", 8080))
     app.run(host="0.0.0.0", port=port)
+
+
+# ==========================================
+# بررسی فوتبالی بودن خبر
+# ==========================================
+def _contains_any_keyword(text: str, keywords: set) -> bool:
+    normalized = (text or "").lower().replace("ي", "ی").replace("ك", "ک")
+    for kw in keywords:
+        if re.search(r"[\u0600-\u06FF]", kw):
+            if kw in normalized:
+                return True
+        else:
+            if re.search(r"\b" + re.escape(kw) + r"\b", normalized):
+                return True
+    return False
+
+
+def is_football_news(raw_title: str, raw_desc: str, title_fa: str = "", desc_fa: str = "") -> bool:
+    combined_source = f"{raw_title} {raw_desc}"
+    combined_fa = f"{title_fa} {desc_fa}"
+
+    if _contains_any_keyword(combined_source, NON_FOOTBALL_KEYWORDS) or _contains_any_keyword(combined_fa, NON_FOOTBALL_KEYWORDS):
+        return False
+
+    return _contains_any_keyword(combined_source, FOOTBALL_KEYWORDS) or _contains_any_keyword(combined_fa, FOOTBALL_KEYWORDS)
 
 
 # ==========================================
@@ -200,80 +262,97 @@ def send_poll_for_news(title_fa: str):
 
 
 def fetch_and_post_news():
-    headers = {
-        "User-Agent": "Mozilla/5.0 (compatible; FootballNewsBot/1.0)"
-    }
-    new_posts_count = 0
+    if not news_lock.acquire(blocking=False):
+        print("Another news check is already running. Skipping duplicate run.")
+        return
 
-    for feed in RSS_FEEDS:
-        try:
-            response = requests.get(feed["url"], headers=headers, timeout=15)
-            response.raise_for_status()
+    try:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (compatible; FootballNewsBot/1.0)"
+        }
+        new_posts_count = 0
 
-            soup = BeautifulSoup(response.content, "xml")
-            items = soup.find_all("item")[:2]
+        for feed in RSS_FEEDS:
+            try:
+                response = requests.get(feed["url"], headers=headers, timeout=15)
+                response.raise_for_status()
 
-            for item in items:
-                title_el = item.find("title")
-                link_el = item.find("link")
-                desc_el = item.find("description")
+                soup = BeautifulSoup(response.content, "xml")
+                items = soup.find_all("item")[:2]
 
-                if not title_el or not link_el:
-                    continue
+                for item in items:
+                    title_el = item.find("title")
+                    link_el = item.find("link")
+                    desc_el = item.find("description")
 
-                raw_title = html.unescape(title_el.get_text(strip=True))
-                link = link_el.get_text(strip=True)
-
-                if not link or link in sent_links:
-                    continue
-
-                raw_desc = ""
-                if desc_el:
-                    parsed_desc = BeautifulSoup(desc_el.get_text(), "html.parser").get_text(" ", strip=True)
-                    raw_desc = html.unescape(parsed_desc)[:220]
-
-                title_fa = force_translate_to_fa(raw_title, feed["lang"])
-                if not title_fa:
-                    print(f"Skipped (translation failed for title): {raw_title}")
-                    continue
-
-                if is_similar_to_recent_news(title_fa):
-                    print(f"Skipped (similar topic already posted): {title_fa}")
-                    sent_links.add(link)
-                    continue
-
-                desc_fa = ""
-                if raw_desc:
-                    translated_desc = force_translate_to_fa(raw_desc, feed["lang"])
-                    if not translated_desc:
-                        print(f"Skipped (translation failed for description): {link}")
+                    if not title_el or not link_el:
                         continue
-                    desc_fa = translated_desc
 
-                message_text = format_news_post(
-                    title_fa=title_fa,
-                    summary_fa=desc_fa,
-                    source_name=feed["name"],
-                    link=link,
-                )
+                    raw_title = html.unescape(title_el.get_text(strip=True))
+                    link = link_el.get_text(strip=True)
 
-                bot.send_message(
-                    chat_id=CHANNEL_ID,
-                    text=message_text,
-                    disable_web_page_preview=False,
-                )
+                    if not link or link in sent_links:
+                        continue
 
-                send_poll_for_news(title_fa)
+                    sent_links.add(link)
 
-                sent_links.add(link)
-                remember_title_keywords(title_fa)
-                new_posts_count += 1
-                time.sleep(5)
+                    raw_desc = ""
+                    if desc_el:
+                        parsed_desc = BeautifulSoup(desc_el.get_text(), "html.parser").get_text(" ", strip=True)
+                        raw_desc = html.unescape(parsed_desc)[:220]
 
-        except Exception as e:
-            print(f"Error fetching feed {feed['name']}: {e}")
+                    # بررسی اولیه روی متن اصلی برای حذف سریع خبرهای غیرفوتبالی
+                    if _contains_any_keyword(f"{raw_title} {raw_desc}", NON_FOOTBALL_KEYWORDS):
+                        print(f"Skipped (non-football topic): {raw_title}")
+                        continue
 
-    print(f"Cycle finished. New posts sent: {new_posts_count}")
+                    title_fa = force_translate_to_fa(raw_title, feed["lang"])
+                    if not title_fa:
+                        print(f"Skipped (translation failed for title): {raw_title}")
+                        continue
+
+                    desc_fa = ""
+                    if raw_desc:
+                        translated_desc = force_translate_to_fa(raw_desc, feed["lang"])
+                        if not translated_desc:
+                            print(f"Skipped (translation failed for description): {link}")
+                            continue
+                        desc_fa = translated_desc
+
+                    if not is_football_news(raw_title, raw_desc, title_fa, desc_fa):
+                        print(f"Skipped (not confirmed as football news): {title_fa}")
+                        continue
+
+                    if is_similar_to_recent_news(title_fa):
+                        print(f"Skipped (similar topic already posted): {title_fa}")
+                        continue
+
+                    remember_title_keywords(title_fa)
+
+                    message_text = format_news_post(
+                        title_fa=title_fa,
+                        summary_fa=desc_fa,
+                        source_name=feed["name"],
+                        link=link,
+                    )
+
+                    bot.send_message(
+                        chat_id=CHANNEL_ID,
+                        text=message_text,
+                        disable_web_page_preview=False,
+                    )
+
+                    send_poll_for_news(title_fa)
+
+                    new_posts_count += 1
+                    time.sleep(5)
+
+            except Exception as e:
+                print(f"Error fetching feed {feed['name']}: {e}")
+
+        print(f"Cycle finished. New posts sent: {new_posts_count}")
+    finally:
+        news_lock.release()
 
 
 def scheduler_loop():
