@@ -18,14 +18,13 @@ if not TOKEN or ":" not in TOKEN:
 
 bot = TeleBot(TOKEN)
 
-# لیست منابع خبری فوتبال (RSS / XML) - انگلیسی، عربی و فارسی
+# لیست منابع خبری فوتبال (RSS / XML) - انگلیسی و عربی
 RSS_FEEDS = [
     {"name": "BBC Sport Football", "url": "https://feeds.bbci.co.uk/sport/football/rss.xml", "lang": "en"},
     {"name": "Sky Sports Football", "url": "https://www.skysports.com/rss/11095", "lang": "en"},
     {"name": "The Guardian Football", "url": "https://www.theguardian.com/football/rss", "lang": "en"},
     {"name": "Kooora", "url": "https://www.kooora.com/?rss=true", "lang": "ar"},
     {"name": "Al Jazeera Sport", "url": "https://www.aljazeera.net/aljazeerarss/RssFeed/Sport/rss.xml", "lang": "ar"},
-    {"name": "Varzesh3", "url": "https://www.varzesh3.com/rss/all", "lang": "fa"},
 ]
 
 # نگهداری لینک خبرهای ارسال‌شده برای جلوگیری از تکرار
@@ -115,7 +114,7 @@ def format_news_post(title_fa: str, summary_fa: str, source_name: str, link: str
     clean_summary = (summary_fa or "").strip()
 
     post = (
-        f"⚽️ **{clean_title}**\n"
+        f"⚽️ {clean_title}\n"
         f"────────────────────\n"
     )
     if clean_summary and clean_summary != clean_title:
@@ -123,7 +122,7 @@ def format_news_post(title_fa: str, summary_fa: str, source_name: str, link: str
 
     post += (
         f"🗞 منبع: {source_name}\n"
-        f"🔗 [مشاهده خبر کامل]({link})\n\n"
+        f"🔗 مشاهده خبر کامل:\n{link}\n\n"
         f"🆔 @shoot_and_goal\n"
         f"#فوتبال #اخبار_فوتبال #نقل_و_انتقالات"
     )
@@ -161,7 +160,7 @@ def fetch_and_post_news():
             response.raise_for_status()
 
             soup = BeautifulSoup(response.content, "xml")
-            items = soup.find_all("item")[:3]
+            items = soup.find_all("item")[:2]
 
             for item in items:
                 title_el = item.find("title")
@@ -180,7 +179,7 @@ def fetch_and_post_news():
                 raw_desc = ""
                 if desc_el:
                     raw_desc = BeautifulSoup(desc_el.get_text(), "html.parser").get_text(" ", strip=True)
-                    raw_desc = raw_desc[:260]
+                    raw_desc = raw_desc[:240]
 
                 title_fa = force_translate_to_fa(raw_title, feed["lang"])
                 if not title_fa:
@@ -205,7 +204,6 @@ def fetch_and_post_news():
                 bot.send_message(
                     chat_id=CHANNEL_ID,
                     text=message_text,
-                    parse_mode="Markdown",
                     disable_web_page_preview=False,
                 )
 
